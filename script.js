@@ -352,7 +352,8 @@
       }
       const extra = document.createElement("p");
       extra.className = "part6-extra-option";
-      extra.textContent = `Extra sentence: E. ${reading.extraOptionExplanation}`;
+      const extraLetter = Object.keys(reading.options).find((letter) => !Object.values(reading.answers).includes(letter));
+      extra.textContent = `Extra sentence: ${extraLetter}. ${reading.extraOptionExplanation}`;
       review.appendChild(extra);
       elements.part6Container.appendChild(review);
     }
