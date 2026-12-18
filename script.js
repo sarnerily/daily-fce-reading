@@ -169,7 +169,7 @@
 
   function renderVocabPreview(reading) {
     elements.vocabPreviewList.innerHTML = "";
-    elements.vocabPreview.classList.toggle("hidden", isPart6(reading));
+    elements.vocabPreview.classList.toggle("hidden", isPart6(reading) || reading.type === "part5");
     reading.vocabulary.forEach((item) => {
       const li = document.createElement("li");
       li.textContent = item.word;
@@ -190,7 +190,7 @@
     let currentSection = "";
 
     reading.questions.forEach((question, index) => {
-      const questionNumber = index + 1;
+      const questionNumber = (reading.firstQuestion || 1) + index;
 
       if (question.sectionTitle && question.sectionTitle !== currentSection) {
         currentSection = question.sectionTitle;
@@ -454,6 +454,7 @@
       input.addEventListener("change", () => {
         state.answers[index] = letter;
         saveState();
+        if (getCurrentReading().type === "part5") updatePart5Submit(getCurrentReading());
       });
 
       const span = document.createElement("span");
@@ -615,12 +616,13 @@
     });
 
     state.submitted = true;
-    state.score = score;
+    state.correctCount = score;
+    state.score = reading.type === "part5" ? score * reading.pointsPerQuestion : score;
     state.showVocabulary = false;
     state.showTranslation = false;
     state.openExplanations = {};
     saveState();
-    saveProgress(reading.date, score, reading.questions.length);
+    saveProgress(reading.date, state.score, reading.type === "part5" ? reading.totalScore : reading.questions.length);
 
     clearNotice();
     renderQuestions(reading);
@@ -646,7 +648,13 @@
   }
 
   function renderReviewState(reading) {
-    elements.scoreResult.textContent = isPart6(reading)
+    if (reading.type === "part5") {
+      updatePart5Submit(reading);
+      renderPart5Passage(reading);
+    } else {
+      elements.submitButton.disabled = false;
+    }
+    elements.scoreResult.textContent = isPart6(reading) || reading.type === "part5"
       ? `Your score: ${state.score} / ${reading.totalScore}. Correct answers: ${state.correctCount || 0} / ${getQuestionTotal(reading)}.`
       : `You got ${state.score} out of ${reading.questions.length} correct.`;
     elements.scoreResult.classList.toggle("hidden", !state.submitted);
@@ -655,8 +663,12 @@
     elements.tryAgainButton.classList.toggle("hidden", !state.submitted);
     elements.reviewControls.classList.toggle("hidden", !state.submitted);
 
-    elements.vocabToggleButton.textContent = state.showVocabulary ? "Hide Vocabulary" : "Review Vocabulary";
-    elements.translationToggleButton.textContent = state.showTranslation ? "Hide Chinese Translation" : "Show Chinese Translation";
+    elements.vocabToggleButton.textContent = reading.type === "part5"
+      ? (state.showVocabulary ? "收起今日单词" : "查看今日单词（39）")
+      : (state.showVocabulary ? "Hide Vocabulary" : "Review Vocabulary");
+    elements.translationToggleButton.textContent = reading.type === "part5"
+      ? (state.showTranslation ? "收起全文翻译" : "查看全文翻译")
+      : (state.showTranslation ? "Hide Chinese Translation" : "Show Chinese Translation");
 
     elements.vocabularySection.classList.toggle("hidden", !state.submitted || !state.showVocabulary);
     elements.translationSection.classList.toggle("hidden", !state.submitted || !state.showTranslation);
@@ -675,13 +687,71 @@
       meaning.innerHTML = `<strong>${item.partOfSpeech}</strong> ${item.meaning}`;
 
       const example = document.createElement("p");
-      example.textContent = `Example: ${item.example}`;
+      example.textContent = reading.type === "part5" ? item.example : `Example: ${item.example}`;
 
       block.appendChild(word);
       block.appendChild(meaning);
       block.appendChild(example);
       elements.vocabularyList.appendChild(block);
     });
+    if (reading.expressions) {
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "FCE重点表达与同义替换";
+      const content = document.createElement("p");
+      content.style.whiteSpace = "pre-wrap";
+      content.textContent = reading.expressions;
+      details.append(summary, content);
+      elements.vocabularyList.appendChild(details);
+    }
+  }
+
+  function updatePart5Submit(reading) {
+    elements.submitButton.disabled = !state.submitted && reading.questions.some((_, index) => !state.answers[index]);
+  }
+
+  function renderPart5Passage(reading) {
+    const passage = elements.passageText;
+    passage.textContent = normalizeText(reading.passage);
+    if (!state.submitted) return;
+    const variants = {
+      "make sure": "make sure|made sure", "legend": "legend|legendary",
+      "inform": "inform|informed", "concern": "concern|concerned",
+      "convince": "convince|convinced", "waiter": "waiter|waiters",
+      "hang": "hang|hung|hanging", "weigh": "weigh|weighed|weighing",
+      "remain": "remain|remained|remains", "take over": "take over|took over",
+      "differ": "differ|differed", "repair": "repair|repaired",
+      "float": "float|floated", "accept": "accept|accepted"
+    };
+    const terms = reading.vocabulary.flatMap((item) =>
+      (variants[item.word] || item.word).split("|").map((term) => ({
+        term: term === "legendary" ? "" : term, item
+      }))
+    ).filter((entry) => entry.term).sort((a, b) => b.term.length - a.term.length);
+    const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = new RegExp("\\b(" + terms.map((entry) => escape(entry.term)).join("|") + ")\\b", "gi");
+    const text = passage.textContent;
+    passage.textContent = "";
+    let last = 0;
+    for (const match of text.matchAll(pattern)) {
+      passage.append(document.createTextNode(text.slice(last, match.index)));
+      const item = terms.find((entry) => entry.term.toLowerCase() === match[0].toLowerCase()).item;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = match[0];
+      button.style.cssText = "font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline dotted";
+      button.setAttribute("aria-expanded", "false");
+      const definition = document.createElement("span");
+      definition.hidden = true;
+      definition.textContent = " (" + item.meaning + ")";
+      button.addEventListener("click", () => {
+        definition.hidden = !definition.hidden;
+        button.setAttribute("aria-expanded", String(!definition.hidden));
+      });
+      passage.append(button, definition);
+      last = match.index + match[0].length;
+    }
+    passage.append(document.createTextNode(text.slice(last)));
   }
 
   function toggleVocabulary() {
