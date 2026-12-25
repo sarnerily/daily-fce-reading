@@ -96,7 +96,7 @@
   function loadReading(index, showMissingTodayMessage) {
     currentIndex = index;
     const reading = getCurrentReading();
-    state = loadState(reading.date);
+    state = loadState(getLessonKey(reading));
 
     elements.readingDate.textContent = reading.date;
     elements.readingLevel.textContent = reading.level;
@@ -156,7 +156,11 @@
   }
 
   function saveState() {
-    localStorage.setItem(getStateKey(getCurrentReading().date), JSON.stringify(state));
+    localStorage.setItem(getStateKey(getLessonKey(getCurrentReading())), JSON.stringify(state));
+  }
+
+  function getLessonKey(reading) {
+    return reading.lessonId || reading.date;
   }
 
   function getStateKey(date) {
@@ -595,7 +599,7 @@
       state.openExplanations = {};
       state.showCompleteArticle = false;
       saveState();
-      saveProgress(reading.date, state.score, reading.totalScore);
+      saveProgress(getLessonKey(reading), state.score, reading.totalScore);
       clearNotice();
       renderQuestions(reading);
       renderReviewState(reading);
@@ -622,7 +626,7 @@
     state.showTranslation = false;
     state.openExplanations = {};
     saveState();
-    saveProgress(reading.date, state.score, reading.type === "part5" ? reading.totalScore : reading.questions.length);
+    saveProgress(getLessonKey(reading), state.score, reading.type === "part5" ? reading.totalScore : reading.questions.length);
 
     clearNotice();
     renderQuestions(reading);
@@ -664,7 +668,7 @@
     elements.reviewControls.classList.toggle("hidden", !state.submitted);
 
     elements.vocabToggleButton.textContent = reading.type === "part5"
-      ? (state.showVocabulary ? "收起今日单词" : "查看今日单词（39）")
+      ? (state.showVocabulary ? "收起今日单词" : `查看今日单词（${reading.vocabulary.length}）`)
       : (state.showVocabulary ? "Hide Vocabulary" : "Review Vocabulary");
     elements.translationToggleButton.textContent = reading.type === "part5"
       ? (state.showTranslation ? "收起全文翻译" : "查看全文翻译")
@@ -672,11 +676,30 @@
 
     elements.vocabularySection.classList.toggle("hidden", !state.submitted || !state.showVocabulary);
     elements.translationSection.classList.toggle("hidden", !state.submitted || !state.showTranslation);
+    document.getElementById("groupedExpressions")?.remove();
+    if (reading.groupedVocabulary && state.submitted && reading.expressions) {
+      const details = document.createElement("details");
+      details.id = "groupedExpressions";
+      const summary = document.createElement("summary");
+      summary.textContent = "FCE重点表达与同义替换";
+      const body = document.createElement("p");
+      body.style.whiteSpace = "pre-wrap";
+      body.textContent = reading.expressions;
+      details.append(summary, body);
+      elements.vocabularySection.insertAdjacentElement("afterend", details);
+    }
   }
 
   function renderVocabulary(reading) {
     elements.vocabularyList.innerHTML = "";
+    let currentGroup = "";
     reading.vocabulary.forEach((item) => {
+      if (reading.groupedVocabulary && item.group !== currentGroup) {
+        currentGroup = item.group;
+        const heading = document.createElement("h3");
+        heading.textContent = currentGroup;
+        elements.vocabularyList.appendChild(heading);
+      }
       const block = document.createElement("div");
       block.className = "vocabulary-item";
 
@@ -694,7 +717,7 @@
       block.appendChild(example);
       elements.vocabularyList.appendChild(block);
     });
-    if (reading.expressions) {
+    if (reading.expressions && !reading.groupedVocabulary) {
       const details = document.createElement("details");
       const summary = document.createElement("summary");
       summary.textContent = "FCE重点表达与同义替换";
@@ -707,6 +730,9 @@
   }
 
   function updatePart5Submit(reading) {
+    if (reading.groupedVocabulary) {
+      elements.questionCount.textContent = `Answered: ${Object.keys(state.answers).length} / ${reading.questions.length}`;
+    }
     elements.submitButton.disabled = !state.submitted && reading.questions.some((_, index) => !state.answers[index]);
   }
 
@@ -724,7 +750,7 @@
       "float": "float|floated", "accept": "accept|accepted"
     };
     const terms = reading.vocabulary.flatMap((item) =>
-      (variants[item.word] || item.word).split("|").map((term) => ({
+      (reading.wordForms?.[item.word] || variants[item.word] || item.word).split("|").map((term) => ({
         term: term === "legendary" ? "" : term, item
       }))
     ).filter((entry) => entry.term).sort((a, b) => b.term.length - a.term.length);
@@ -743,7 +769,12 @@
       button.setAttribute("aria-expanded", "false");
       const definition = document.createElement("span");
       definition.hidden = true;
-      definition.textContent = " (" + item.meaning + ")";
+      let meaning = item.meaning;
+      if (reading.groupedVocabulary && item.word === "content") {
+        const following = text.slice(match.index + match[0].length);
+        meaning = /^\s+to\b/i.test(following) ? "adj. 满足的；愿意的" : "n. 内容";
+      }
+      definition.textContent = " (" + meaning + ")";
       button.addEventListener("click", () => {
         definition.hidden = !definition.hidden;
         button.setAttribute("aria-expanded", String(!definition.hidden));
@@ -818,7 +849,7 @@
     elements.archiveList.innerHTML = "";
 
     [...sortedReadings].reverse().forEach((reading) => {
-      const progress = loadProgress(reading.date);
+      const progress = loadProgress(getLessonKey(reading));
       const status = progress && progress.completed
         ? `Completed - ${progress.score}/${progress.total}`
         : "Not completed";
@@ -826,9 +857,9 @@
       const item = document.createElement("button");
       item.className = "archive-item";
       item.type = "button";
-      item.textContent = `${reading.date} - ${reading.title} - ${status}`;
+      item.textContent = `${reading.date} - ${reading.lessonId ? "进阶补充篇 · " : ""}${reading.title} - ${status}`;
       item.addEventListener("click", () => {
-        const index = sortedReadings.findIndex((candidate) => candidate.date === reading.date);
+        const index = sortedReadings.indexOf(reading);
         elements.archivePanel.classList.add("hidden");
         loadReading(index, false);
       });
